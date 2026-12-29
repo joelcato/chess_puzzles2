@@ -1,0 +1,75 @@
+name: Build and deploy
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/upload-artifact@v7
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: dist
+          path: dist
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # sign in to Google Cloud without a stored key
+    concurrency:
+      group: deploy-live
+    env:
+      SITE: https://chess-puzzles2.web.app
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+
+      # A build with a dead key would load but break sign-in and saved progress.
+      - name: Check the Firebase web key works
+        run: |
+          key=$(sed -n 's/^VITE_FIREBASE_API_KEY=//p' .env.production)
+          test -n "$key" || { echo "::error::VITE_FIREBASE_API_KEY is empty in .env.production"; exit 1; }
+          curl -sS --fail-with-body -H "Referer: $SITE/" \
+            "https://identitytoolkit.googleapis.com/v1/projects?key=$key" > /dev/null
+
+      # Set up once by scripts/setup-deploy.sh
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: projects/237749960690/locations/global/workloadIdentityPools/github/providers/chess-puzzles2
+          service_account: github-deploy@chess-puzzles2.iam.gserviceaccount.com
+
+      - name: Deploy to Firebase Hosting
+        run: npx --yes firebase-tools@16.0.1 deploy --only hosting --project chess-puzzles2 --non-interactive
+
+      - name: Check the live site serves this build
+        run: |
+          js=$(grep -o 'assets/index-[^"]*\.js' dist/index.html | head -1)
+          for i in 1 2 3 4 5 6; do
+            curl -fsS "$SITE/?v=$GITHUB_SHA" | grep -qF "$js" && exit 0
+            sleep 10
+          done
+          echo "::error::$SITE is not serving $js"; exit 1

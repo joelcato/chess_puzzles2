@@ -72,8 +72,14 @@ VITE_FIREBASE_APP_ID=...
 
 ## Build & Deploy
 
+Merging to `main` builds the site and deploys it to Firebase Hosting through
+[GitHub Actions](.github/workflows/deploy.yml). Pull requests are built but not deployed.
+
+The one-time Google Cloud setup is in [scripts/setup-deploy.sh](scripts/setup-deploy.sh).
+
+To deploy by hand:
+
 ```bash
 npx vite build
-npm run deploy    # deploys to Firebase Hosting
+npm run deploy
 ```
-
